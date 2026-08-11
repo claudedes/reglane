@@ -1,0 +1,146 @@
+# RegLane
+
+RegLane 是一个小型、确定性、离线优先的命令行工具。它对声明的仓库变更集进行分类，并
+选择所需的最严格回归 lane。v0.1 只负责选择 lane，不定义也不执行 lane 所代表的检查。
+
+v0.1 的权威行为规范见 [`docs/spec-v0.1.md`](docs/spec-v0.1.md)。
+
+## v0.1 已实现
+
+- 严格且可检测 YAML 重复键的配置校验
+- Git 提交区间与工作树变更收集
+- 显式 changed-file override 模式，可在非 Git 目录使用
+- 仓库相对 POSIX 路径规范化与校验
+- exact、prefix、suffix 和受支持的 POSIX glob 匹配
+- 固定的 `noop < docs < syntax < focused < full` 决策顺序
+- 选择失败时固定退守 `full`
+- canonical JSON v1 与确定性文本输出
+- `reglane --version`、`reglane validate-config`、`reglane select`
+
+v0.1 不包含 runner、命令映射、任意命令执行、远程集成、网络请求、遥测、AI 集成、依赖图
+或 SARIF 输出。
+
+## 环境与安装
+
+- Python 3.11 或更高版本
+- range 和 working-tree 模式需要本地可用的 Git
+
+从本地源码安装：
+
+```console
+python -m pip install .
+reglane --version
+```
+
+v0.1 不包含包发布工作流。
+
+## 配置
+
+默认配置文件为 `reglane.yml`。顶层 mapping 只能且必须包含 `version` 与 `rules`。同一规则
+中的不同 matcher 组采用 OR 语义。
+
+```yaml
+version: 1
+rules:
+  - name: docs_content
+    lane: docs
+    prefixes:
+      - "docs/"
+    patterns:
+      - "*.md"
+  - name: source_python
+    lane: syntax
+    prefixes:
+      - "src/"
+    suffixes:
+      - ".py"
+  - name: test_files
+    lane: focused
+    prefixes:
+      - "tests/"
+```
+
+完整示例见 [`examples/reglane.yml`](examples/reglane.yml)。未知键、重复 mapping 键、不支持的
+glob、空 matcher 列表、非法路径和非法 lane 都会被拒绝。
+
+## 使用方式
+
+校验配置：
+
+```console
+reglane validate-config --config examples/reglane.yml
+reglane validate-config --config examples/reglane.yml --json
+```
+
+选择当前工作树的 lane。默认集合为：已暂存的 tracked 变更、未暂存的 tracked 变更，以及
+未被 ignore 的 untracked 文件：
+
+```console
+reglane select --repo . --config examples/reglane.yml
+reglane select --repo . --config examples/reglane.yml --json
+```
+
+只比较两个 commit tree：
+
+```console
+reglane select --repo . --base BASE_REF --head HEAD_REF --json
+```
+
+将显式路径作为完整、权威输入，不调用 Git 收集：
+
+```console
+reglane select \
+  --repo . \
+  --config examples/reglane.yml \
+  --changed-file docs/guide.md \
+  --changed-file src/reglane/selector.py \
+  --json
+```
+
+`--base` 与 `--head` 必须同时提供，且不能与 `--changed-file` 组合。
+
+## 选择语义
+
+每个规范化路径独立匹配。所有命中规则都会贡献 lane，最终取最高值。未命中任何规则的路径
+生成内建 `unknown` trigger 并选择 `full`。成功收集到空变更集时选择 `noop`。有效配置文件
+自身发生变更时，内建 `config_changed` trigger 强制选择 `full`。
+
+配置、收集、解析或路径校验失败只输出稳定错误码，并 fail-closed 到 `full`；不会返回不完整的
+changed-file 数据。
+
+Canonical JSON 由一个 UTF-8 对象和末尾一个 LF 构成，不包含时间、主机元数据、绝对路径、
+环境变量、原始 Git 诊断或原始解析异常。
+
+## 安全与隐私
+
+RegLane 只读取选定的本地配置，并在 Git 模式下检查本地 Git 状态。Git 调用使用参数向量与
+`shell=False`，路径输出采用 NUL 分隔，并禁用 external diff 与 text conversion helper。
+配置以安全的纯 YAML 数据解析，不能请求命令执行。
+
+RegLane 不发起网络请求、不访问 remote、不收集遥测，也不持久化仓库数据。安全问题报告方式
+见 [`SECURITY.md`](SECURITY.md)。
+
+## 开发
+
+```console
+python -m pip install -e ".[dev]"
+python -m ruff format --check .
+python -m ruff check .
+python -m pytest tests/unit
+python -m pytest tests/contract
+python -m pytest tests/integration
+python -m build
+```
+
+提交变更前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
+
+## 未来可能实现、但 v0.1 未实现
+
+未来工作可能包括 runner、workflow 集成、包发布、依赖与漏洞 gate、高级升级策略、SARIF 与
+AI 辅助说明。上述能力均不属于 v0.1。
+
+## 许可证
+
+RegLane 使用 [Apache License 2.0](LICENSE)。运行时第三方依赖许可证记录于
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+

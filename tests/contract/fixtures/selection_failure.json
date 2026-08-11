@@ -1,0 +1,1 @@
+{"schema_version":"1","kind":"selection","result":"FAIL","exit_code":1,"lane":"full","source_mode":"working_tree","changed_files":[],"triggers":[],"unknown_files":[],"errors":["git_collection_failed"]}

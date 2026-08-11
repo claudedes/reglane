@@ -1,0 +1,27 @@
+version: 1
+rules:
+  - name: docs_content
+    lane: docs
+    prefixes:
+      - "docs/"
+    patterns:
+      - "*.md"
+  - name: source_python
+    lane: syntax
+    prefixes:
+      - "src/"
+    suffixes:
+      - ".py"
+  - name: test_files
+    lane: focused
+    prefixes:
+      - "tests/"
+  - name: project_metadata
+    lane: focused
+    paths:
+      - "pyproject.toml"
+  - name: ci_workflows
+    lane: focused
+    prefixes:
+      - ".github/workflows/"
+
