@@ -49,7 +49,7 @@ rules:
     patterns:
       - "*.md"
   - name: source_python
-    lane: syntax
+    lane: full
     prefixes:
       - "src/"
     suffixes:
@@ -120,6 +120,15 @@ RegLane 只读取选定的本地配置，并在 Git 模式下检查本地 Git �
 RegLane 不发起网络请求、不访问 remote、不收集遥测，也不持久化仓库数据。安全问题报告方式
 见 [`SECURITY.md`](SECURITY.md)。
 
+## 本仓库的 Dogfooding / CI 集成
+
+本仓库的 GitHub Actions 使用 RegLane 为 pull request 选择最低 CI lane。它比较 PR 的 base 与
+head commit，将 selection JSON 保存为 artifact 和 step summary，再按固定 workflow job 条件执行。
+推送到 `main` 时始终运行 Windows、macOS、Linux 的完整验证矩阵。
+
+这仅是本仓库自身的 CI 集成。RegLane v0.1 仍只选择标签，绝不执行测试命令；尚未发布 reusable
+GitHub Action。
+
 ## 开发
 
 ```console
@@ -136,11 +145,10 @@ python -m build
 
 ## 未来可能实现、但 v0.1 未实现
 
-未来工作可能包括 runner、workflow 集成、包发布、依赖与漏洞 gate、高级升级策略、SARIF 与
-AI 辅助说明。上述能力均不属于 v0.1。
+未来工作可能包括 runner、可复用 workflow 集成、包发布、依赖与漏洞 gate、高级升级策略、SARIF
+与 AI 辅助说明。上述能力均不属于 v0.1。
 
 ## 许可证
 
 RegLane 使用 [Apache License 2.0](LICENSE)。运行时第三方依赖许可证记录于
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
-

@@ -12,8 +12,260 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Python 3.11 / ${{ matrix.os }}
+  selection:
+    name: Select CI lane
+    runs-on: ubuntu-latest
+    outputs:
+      lane: ${{ steps.select.outputs.lane }}
+      selection_ok: ${{ steps.select.outputs.selection_ok }}
+    steps:
+      - name: Check out PR head or push commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Select lane or force main full validation
+        id: select
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REGLANE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          REGLANE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          audit_file="$RUNNER_TEMP/reglane-selection.json"
+          lane="full"
+          selection_ok="false"
+
+          write_failure_audit() {
+            python - "$audit_file" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          payload = {
+              "schema_version": "1",
+              "kind": "selection",
+              "result": "FAIL",
+              "exit_code": 1,
+              "lane": "full",
+              "source_mode": "range",
+              "changed_files": [],
+              "triggers": [],
+              "unknown_files": [],
+              "errors": ["internal_error"],
+          }
+          Path(sys.argv[1]).write_text(
+              json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n",
+              encoding="utf-8",
+          )
+          PY
+          }
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            python - "$audit_file" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          payload = {
+              "schema_version": "1",
+              "kind": "ci_policy",
+              "result": "PASS",
+              "event": "push",
+              "lane": "full",
+              "reason": "main_push_full",
+          }
+          Path(sys.argv[1]).write_text(
+              json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n",
+              encoding="utf-8",
+          )
+          PY
+            lane="full"
+            selection_ok="true"
+          else
+            base_engine_dir="$RUNNER_TEMP/reglane-selection-base"
+            selection_exit=1
+
+            if git worktree add --detach "$base_engine_dir" "$REGLANE_BASE_SHA" >/dev/null 2>&1; then
+              if python -m pip install --disable-pip-version-check --quiet "$base_engine_dir" \
+                >/dev/null 2>&1; then
+                set +e
+                reglane select --repo . --config reglane.yml --base "$REGLANE_BASE_SHA" \
+                  --head "$REGLANE_HEAD_SHA" --json >"$audit_file" 2>/dev/null
+                selection_exit=$?
+                set -e
+              fi
+            fi
+
+            if [[ "$selection_exit" -eq 0 ]]; then
+              if selected_lane="$(python - "$audit_file" 2>/dev/null <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          allowed_lanes = {"noop", "docs", "syntax", "focused", "full"}
+          if (
+              payload.get("kind") != "selection"
+              or payload.get("result") != "PASS"
+              or payload.get("exit_code") != 0
+              or payload.get("source_mode") != "range"
+              or payload.get("errors") != []
+              or payload.get("lane") not in allowed_lanes
+          ):
+              raise SystemExit(1)
+          print(payload["lane"])
+          PY
+          )"; then
+                lane="$selected_lane"
+                selection_ok="true"
+              else
+                write_failure_audit
+              fi
+            elif ! python -m json.tool "$audit_file" >/dev/null 2>&1; then
+              write_failure_audit
+            fi
+          fi
+
+          printf 'lane=%s\n' "$lane" >> "$GITHUB_OUTPUT"
+          printf 'selection_ok=%s\n' "$selection_ok" >> "$GITHUB_OUTPUT"
+
+      - name: Write selection summary
+        if: always()
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          LANE: ${{ steps.select.outputs.lane }}
+          SELECTION_OK: ${{ steps.select.outputs.selection_ok }}
+        run: |
+          printf '%s\n\n' '## RegLane CI selection' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "- Event: \`$EVENT_NAME\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "- Effective lane: \`$LANE\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n\n' "- Selection succeeded: \`$SELECTION_OK\`" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/reglane-selection.json" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload selection audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reglane-selection
+          path: ${{ runner.temp }}/reglane-selection.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Fail after forcing the full lane
+        if: ${{ steps.select.outputs.selection_ok != 'true' }}
+        run: exit 1
+
+  docs:
+    name: Docs and configuration
+    needs: selection
+    if: ${{ always() && needs.selection.result == 'success' && needs.selection.outputs.lane == 'docs' }}
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install RegLane
+        run: python -m pip install --disable-pip-version-check .
+
+      - name: Validate repository and example configuration
+        run: |
+          reglane validate-config --config reglane.yml --json
+          reglane validate-config --config examples/reglane.yml --json
+
+  syntax:
+    name: Syntax and static checks
+    needs: selection
+    if: ${{ always() && needs.selection.result == 'success' && needs.selection.outputs.lane == 'syntax' }}
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install project and development tools
+        run: python -m pip install --disable-pip-version-check -e ".[dev]"
+
+      - name: Check formatting
+        run: python -m ruff format --check .
+
+      - name: Lint
+        run: python -m ruff check .
+
+      - name: Compile Python sources and tests
+        run: python -m compileall -q src tests
+
+  focused:
+    name: Focused Python validation
+    needs: selection
+    if: ${{ always() && needs.selection.result == 'success' && needs.selection.outputs.lane == 'focused' }}
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install project and development tools
+        run: python -m pip install --disable-pip-version-check -e ".[dev]"
+
+      - name: Check formatting
+        run: python -m ruff format --check .
+
+      - name: Lint
+        run: python -m ruff check .
+
+      - name: Unit tests
+        run: python -m pytest tests/unit
+
+      - name: Contract tests
+        run: python -m pytest tests/contract
+
+      - name: Integration tests
+        run: python -m pytest tests/integration
+
+  full:
+    name: Full / Python 3.11 / ${{ matrix.os }}
+    needs: selection
+    if: ${{ always() && (needs.selection.result != 'success' || needs.selection.outputs.lane == 'full') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -29,6 +281,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -68,5 +322,15 @@ jobs:
       - name: Smoke-test installed CLI
         run: |
           reglane --version
+          reglane validate-config --config reglane.yml --json
           reglane validate-config --config examples/reglane.yml --json
-          reglane select --repo . --config examples/reglane.yml --changed-file docs/guide.md --json
+          reglane select --repo . --config reglane.yml --changed-file docs/guide.md --json
+
+  noop:
+    name: No-op confirmation
+    needs: selection
+    if: ${{ always() && needs.selection.result == 'success' && needs.selection.outputs.lane == 'noop' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm no changed files
+        run: echo "RegLane confirmed a successful empty change set."

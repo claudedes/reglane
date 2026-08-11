@@ -1,0 +1,40 @@
+version: 1
+rules:
+  - name: critical_repository_controls
+    lane: full
+    paths:
+      - ".gitattributes"
+      - ".gitignore"
+      - "AGENTS.md"
+      - "LICENSE"
+      - "MANIFEST.in"
+      - "pyproject.toml"
+      - "SECURITY.md"
+      - "THIRD_PARTY_NOTICES.md"
+  - name: governance_documents
+    lane: full
+    paths:
+      - "CODE_OF_CONDUCT.md"
+      - "CONTRIBUTING.md"
+  - name: ci_workflows
+    lane: full
+    prefixes:
+      - ".github/workflows/"
+  - name: source_code
+    lane: full
+    prefixes:
+      - "src/reglane/"
+  - name: test_suite
+    lane: focused
+    prefixes:
+      - "tests/"
+  - name: example_configuration
+    lane: focused
+    prefixes:
+      - "examples/"
+  - name: documentation
+    lane: docs
+    prefixes:
+      - "docs/"
+    patterns:
+      - "**/*.md"
