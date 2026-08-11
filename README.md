@@ -50,7 +50,7 @@ rules:
     patterns:
       - "*.md"
   - name: source_python
-    lane: syntax
+    lane: full
     prefixes:
       - "src/"
     suffixes:
@@ -125,6 +125,16 @@ data and cannot request command execution.
 RegLane does not make network calls, contact remotes, collect telemetry, or persist repository
 data. See [`SECURITY.md`](SECURITY.md) for reporting guidance.
 
+## Dogfooding in this repository
+
+This repository's GitHub Actions workflow uses RegLane to select the minimum CI lane for pull
+requests. It compares the pull request base and head commits, records the selection JSON as an
+artifact and step summary, and runs fixed workflow jobs conditionally. Pushes to `main` always run
+the full Windows, macOS, and Linux validation matrix.
+
+This is this repository's CI integration only. RegLane v0.1 still selects labels and never runs
+test commands, and no reusable GitHub Action has been published.
+
 ## Development
 
 ```console
@@ -141,12 +151,11 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) before proposing changes.
 
 ## Planned, not implemented
 
-Future work may include a runner, workflow integration, package publishing, dependency and
-vulnerability gates, advanced escalation policy, SARIF, and AI-assisted explanation. None of
+Future work may include a runner, reusable workflow integration, package publishing, dependency
+and vulnerability gates, advanced escalation policy, SARIF, and AI-assisted explanation. None of
 those capabilities is part of v0.1.
 
 ## License
 
 RegLane is licensed under the [Apache License 2.0](LICENSE). Runtime third-party licensing is
 recorded in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
-
