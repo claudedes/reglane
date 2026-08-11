@@ -1,0 +1,1 @@
+{"schema_version":"1","kind":"selection","result":"PASS","exit_code":0,"lane":"focused","source_mode":"range","changed_files":[".github/workflows/ci.yml","pyproject.toml"],"triggers":[{"path":".github/workflows/ci.yml","rule":"ci_workflows","lane":"focused"},{"path":"pyproject.toml","rule":"project_metadata","lane":"focused"}],"unknown_files":[],"errors":[]}

@@ -1,0 +1,1 @@
+{"schema_version":"1","kind":"selection","result":"PASS","exit_code":0,"lane":"docs","source_mode":"working_tree","changed_files":["docs/guide.md"],"triggers":[{"path":"docs/guide.md","rule":"docs_content","lane":"docs"}],"unknown_files":[],"errors":[]}

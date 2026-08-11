@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python 3.11 / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install project and development tools
+        run: python -m pip install -e ".[dev]"
+
+      - name: Check formatting
+        run: python -m ruff format --check .
+
+      - name: Lint
+        run: python -m ruff check .
+
+      - name: Unit tests
+        run: python -m pytest tests/unit
+
+      - name: Contract tests
+        run: python -m pytest tests/contract
+
+      - name: Integration tests
+        run: python -m pytest tests/integration
+
+      - name: Build wheel and source distribution
+        run: python -m build
+
+      - name: Inspect wheel
+        run: python -m zipfile -l dist/reglane-0.1.0-py3-none-any.whl
+
+      - name: Inspect source distribution
+        run: python -m tarfile -l dist/reglane-0.1.0.tar.gz
+
+      - name: Install built wheel
+        run: python -m pip install --force-reinstall --no-deps dist/reglane-0.1.0-py3-none-any.whl
+
+      - name: Smoke-test installed CLI
+        run: |
+          reglane --version
+          reglane validate-config --config examples/reglane.yml --json
+          reglane select --repo . --config examples/reglane.yml --changed-file docs/guide.md --json
+

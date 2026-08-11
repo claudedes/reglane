@@ -1,0 +1,1 @@
+{"schema_version":"1","kind":"selection","result":"PASS","exit_code":0,"lane":"full","source_mode":"override","changed_files":["mystery/unknown.bin"],"triggers":[{"path":"mystery/unknown.bin","rule":"unknown","lane":"full"}],"unknown_files":["mystery/unknown.bin"],"errors":[]}
