@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -92,6 +93,45 @@ def write_config(path: Path, *, rules: str | None = None) -> None:
 """
     )
     write_text(path, f"version: 1\nrules:\n{rule_text}")
+
+
+def write_runner_config(path: Path, *, executable: str = "trusted-tool") -> None:
+    write_text(
+        path,
+        "version: 1\n"
+        "checks:\n"
+        "  config:\n"
+        "    argv:\n"
+        f"      - {executable}\n"
+        "      - --literal\n"
+        "    timeout_seconds: 120\n"
+        "  unit:\n"
+        "    argv:\n"
+        f"      - {executable}\n"
+        "      - tests/unit\n"
+        "    cwd: tests\n"
+        "    timeout_seconds: 300\n"
+        "lanes:\n"
+        "  noop: []\n"
+        "  docs: [config]\n"
+        "  syntax: [config]\n"
+        "  focused: [config, unit]\n"
+        "  full: [config, unit]\n",
+    )
+
+
+def make_trusted_toolchain(directory: Path) -> tuple[Path, str]:
+    """Create a filesystem-only executable fixture outside a test repository."""
+
+    toolchain = directory / "toolchain"
+    toolchain.mkdir()
+    executable = "trusted-tool"
+    name = f"{executable}.EXE" if os.name == "nt" else executable
+    tool = toolchain / name
+    tool.write_bytes(b"fixture")
+    if os.name != "nt":
+        tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+    return toolchain, executable
 
 
 def json_object(completed: subprocess.CompletedProcess[str]) -> dict[str, Any]:

@@ -20,6 +20,24 @@ def test_repository_dogfooding_config_validates_through_the_cli() -> None:
     )
 
 
+def test_repository_runner_config_validates_through_noop_dry_run() -> None:
+    completed = run_cli(
+        PROJECT_ROOT,
+        "run",
+        "--lane",
+        "noop",
+        "--dry-run",
+        "--json",
+        environment={"PATH": ""},
+    )
+    assert completed.returncode == 0
+    assert completed.stdout == (
+        '{"schema_version":"1","kind":"run","result":"DRY_RUN","exit_code":0,'
+        '"mode":"dry_run","lane":"noop","checks":[],"errors":[]}\n'
+    )
+    assert completed.stderr == ""
+
+
 @pytest.mark.parametrize(
     ("changed_file", "lane", "rule", "unknown_files"),
     [
@@ -33,6 +51,7 @@ def test_repository_dogfooding_config_validates_through_the_cli() -> None:
         ("pyproject.toml", "full", "critical_repository_controls", []),
         ("unclassified/payload.bin", "full", "unknown", ["unclassified/payload.bin"]),
         ("reglane.yml", "full", "config_changed", []),
+        ("reglane-run.yml", "full", "unknown", ["reglane-run.yml"]),
     ],
 )
 def test_repository_dogfooding_config_classifies_declared_paths(
