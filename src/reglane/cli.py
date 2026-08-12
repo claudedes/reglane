@@ -10,14 +10,18 @@ from pathlib import Path
 from reglane import __version__
 from reglane.config import validate_configuration
 from reglane.errors import ErrorCode
-from reglane.models import SourceMode, ValidationResult
+from reglane.models import Lane, SourceMode, ValidationResult
 from reglane.output import (
+    render_run_json,
+    render_run_text,
     render_selection_json,
     render_selection_text,
     render_validation_json,
     render_validation_text,
     write_stdout,
 )
+from reglane.planner import fail_closed_run, plan_runner_invocation
+from reglane.runner_models import RunMode, RunResult
 from reglane.selector import fail_closed, run_selection
 
 
@@ -37,6 +41,13 @@ def _build_parser() -> argparse.ArgumentParser:
     select_parser.add_argument("--head")
     select_parser.add_argument("--changed-file", dest="changed_files", action="append")
     select_parser.add_argument("--json", action="store_true")
+
+    run_parser = subparsers.add_parser("run", allow_abbrev=False)
+    run_parser.add_argument("--lane", choices=tuple(lane.value for lane in Lane), required=True)
+    run_parser.add_argument("--repo", default=".")
+    run_parser.add_argument("--config", default="reglane-run.yml")
+    run_parser.add_argument("--dry-run", action="store_true")
+    run_parser.add_argument("--json", action="store_true")
     return parser
 
 
@@ -74,6 +85,15 @@ def _run_validation(arguments: argparse.Namespace) -> ValidationResult:
     return validate_configuration(config_path)
 
 
+def _run_runner(arguments: argparse.Namespace) -> RunResult:
+    return plan_runner_invocation(
+        repository=arguments.repo,
+        config_value=arguments.config,
+        lane=Lane(arguments.lane),
+        dry_run=arguments.dry_run,
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the RegLane CLI and return its documented process exit code."""
 
@@ -92,6 +112,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         rendered = (
             render_validation_json(result) if arguments.json else render_validation_text(result)
         )
+        write_stdout(rendered)
+        return result.exit_code
+
+    if arguments.command == "run":
+        lane = Lane(arguments.lane)
+        if lane is not Lane.NOOP and not arguments.dry_run:
+            parser.error("--dry-run is required for non-noop lanes")
+        mode = RunMode.DRY_RUN if arguments.dry_run else RunMode.EXECUTE
+        try:
+            result = _run_runner(arguments)
+        except Exception:
+            result = fail_closed_run(
+                mode,
+                lane,
+                ErrorCode.INTERNAL_ERROR,
+                exit_code=3,
+            )
+        rendered = render_run_json(result) if arguments.json else render_run_text(result)
         write_stdout(rendered)
         return result.exit_code
 

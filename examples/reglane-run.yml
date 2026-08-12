@@ -1,0 +1,32 @@
+version: 1
+checks:
+  configuration:
+    argv:
+      - python
+      - -m
+      - reglane
+      - validate-config
+      - --config
+      - reglane.yml
+      - --json
+    timeout_seconds: 120
+  unit:
+    argv:
+      - python
+      - -m
+      - pytest
+      - tests/unit
+    cwd: .
+    timeout_seconds: 300
+lanes:
+  noop: []
+  docs:
+    - configuration
+  syntax:
+    - configuration
+  focused:
+    - configuration
+    - unit
+  full:
+    - configuration
+    - unit

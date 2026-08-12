@@ -1,0 +1,79 @@
+version: 1
+checks:
+  config:
+    argv:
+      - python
+      - -m
+      - reglane
+      - validate-config
+      - --config
+      - reglane.yml
+      - --json
+    timeout_seconds: 120
+  format:
+    argv:
+      - python
+      - -m
+      - ruff
+      - format
+      - --check
+      - .
+    timeout_seconds: 120
+  lint:
+    argv:
+      - python
+      - -m
+      - ruff
+      - check
+      - .
+    timeout_seconds: 120
+  unit:
+    argv:
+      - python
+      - -m
+      - pytest
+      - tests/unit
+    timeout_seconds: 300
+  contract:
+    argv:
+      - python
+      - -m
+      - pytest
+      - tests/contract
+    timeout_seconds: 300
+  integration:
+    argv:
+      - python
+      - -m
+      - pytest
+      - tests/integration
+    timeout_seconds: 300
+  build:
+    argv:
+      - python
+      - -m
+      - build
+    timeout_seconds: 300
+lanes:
+  noop: []
+  docs:
+    - config
+  syntax:
+    - config
+    - format
+    - lint
+  focused:
+    - config
+    - format
+    - lint
+    - unit
+    - contract
+    - integration
+  full:
+    - config
+    - format
+    - lint
+    - unit
+    - contract
+    - integration
+    - build
