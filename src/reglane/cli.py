@@ -117,8 +117,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if arguments.command == "run":
         lane = Lane(arguments.lane)
-        if lane is not Lane.NOOP and not arguments.dry_run:
-            parser.error("--dry-run is required for non-noop lanes")
         mode = RunMode.DRY_RUN if arguments.dry_run else RunMode.EXECUTE
         try:
             result = _run_runner(arguments)

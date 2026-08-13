@@ -1,0 +1,1 @@
+{"schema_version":"1","kind":"run","result":"FAIL","exit_code":1,"mode":"execute","lane":"docs","checks":[{"id":"config","cwd":".","timeout_seconds":120,"status":"FAIL","exit_code":1,"timed_out":false,"stdout":{"bytes_captured":32,"truncated":false},"stderr":{"bytes_captured":64,"truncated":false},"error_code":"check_exit_nonzero"}],"errors":["check_exit_nonzero"]}

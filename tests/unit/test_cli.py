@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from reglane import cli
+from reglane.models import Lane
+from reglane.runner_models import RunMode, RunResult, RunStatus
 from tests.support import make_trusted_toolchain, write_runner_config
 
 
@@ -108,38 +110,32 @@ def test_dry_run_intercepts_zero_subprocess_creations(
     assert starts == 0
 
 
-def test_non_dry_non_noop_is_usage_error_before_runner_contract(
-    tmp_path: Path,
+def test_non_dry_non_noop_dispatches_execute_mode_runner_contract(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    starts = 0
+    called = False
 
-    def prohibited(*_arguments: object, **_kwargs: object) -> object:
-        nonlocal starts
-        starts += 1
-        raise AssertionError("PR #4 must not create a subprocess")
-
-    def runner_must_not_be_called(_arguments: object) -> object:
-        raise AssertionError("usage rejection must precede Runner RunResult construction")
-
-    monkeypatch.setattr(subprocess, "Popen", prohibited)
-    monkeypatch.setattr(subprocess, "run", prohibited)
-    monkeypatch.setattr(cli, "_run_runner", runner_must_not_be_called)
-    with pytest.raises(SystemExit) as raised:
-        cli.main(
-            [
-                "run",
-                "--repo",
-                str(tmp_path / "not-read"),
-                "--lane",
-                "focused",
-                "--json",
-            ]
+    def execute(arguments: object) -> RunResult:
+        nonlocal called
+        called = True
+        assert arguments.dry_run is False  # type: ignore[attr-defined]
+        return RunResult(
+            result=RunStatus.PASS,
+            exit_code=0,
+            mode=RunMode.EXECUTE,
+            lane=Lane.FOCUSED,
+            checks=(),
+            errors=(),
         )
+
+    monkeypatch.setattr(cli, "_run_runner", execute)
+    exit_code = cli.main(["run", "--lane", "focused", "--json"])
     captured = capfd.readouterr()
-    assert raised.value.code == 2
-    assert captured.out == ""
-    assert "usage:" in captured.err
-    assert "--dry-run is required for non-noop lanes" in captured.err
-    assert starts == 0
+    payload = json.loads(captured.out)
+
+    assert called is True
+    assert exit_code == 0
+    assert payload["result"] == "PASS"
+    assert payload["mode"] == "execute"
+    assert captured.err == ""

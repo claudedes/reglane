@@ -2,11 +2,10 @@
 
 RegLane 是一个小型、确定性、离线优先的命令行工具。它对声明的仓库变更集进行分类，并
 选择所需的最严格回归 lane。冻结的 v0.1 表面只负责选择 lane，不定义也不执行 lane 所代表的
-检查。独立的 Runner 基础当前只支持显式检查计划的静态 dry-run，且不会创建子进程。
+检查。独立的 Runner 可执行显式、受信任的检查计划，也可在不创建子进程的情况下进行预检。
 
 选择行为的权威规范见 [`docs/spec-v0.1.md`](docs/spec-v0.1.md)，目标 Runner contract 的权威规范见
-[`docs/spec-v0.2-runner.md`](docs/spec-v0.2-runner.md)；本批次只实现其中的配置、规划与 dry-run
-子集。
+[`docs/spec-v0.2-runner.md`](docs/spec-v0.2-runner.md)。
 
 ## v0.1 已实现
 
@@ -23,23 +22,31 @@ RegLane 是一个小型、确定性、离线优先的命令行工具。它对声
 v0.1 的 selector 与 Runner 配置、检查映射严格分离：它不会加载 `reglane-run.yml`、映射检查
 或执行检查。
 
-## 已实现的 Runner dry-run 基础
+## 已实现的 Runner v0.2
 
-Runner 策略位于独立且严格的 `reglane-run.yml`，绝不放入 `reglane.yml`。当前已实现的 Runner
-路径接收显式 lane，校验完整配置，生成显式有序映射，校验仓库/cwd/PATH/可执行文件的文件系统
-边界，并对观测到的静态预检结果进行 canonical 渲染。
+Runner 策略位于独立且严格的 `reglane-run.yml`，绝不放入 `reglane.yml`。Runner 接收显式 lane，
+校验完整配置，生成显式有序映射，并在启动任何检查前预检所有仓库/cwd/PATH/可执行文件边界。
 
 ```console
+reglane run --lane focused --repo . --config reglane-run.yml
+reglane run --lane focused --repo . --config reglane-run.yml --json
 reglane run --lane focused --repo . --config reglane-run.yml --dry-run
 reglane run --lane focused --repo . --config reglane-run.yml --dry-run --json
 ```
 
+execute 模式按声明顺序依次执行全部 required check；普通非零退出或已完成终止的 timeout 不阻止
+后续检查。每个检查均使用 literal argv、`shell=False`、预检得到的精确 native executable、执行前
+重新校验的 cwd、DEVNULL stdin、关闭的无关 descriptor/handle，以及构造出的最小子进程环境。
+
+stdout 与 stderr 以 opaque bytes 并发 drain。每个 stream 在内存中最多保留 65,536 bytes，只报告
+元数据，超过上限后仍持续 drain，并遵守 direct child reap 后 1 秒 EOF 上限。每个检查都有有限
+timeout（默认 900 秒，可配置 1 至 3,600 秒）。子进程输出正文绝不打印或序列化。
+
 `--dry-run` 不会启动任何子进程：不调用 Git、shell、测试工具、可执行文件探测或 helper command。
 只有全部静态预检通过时才报告 `DRY_RUN`。`noop` 永远是零检查，不需要 PATH 或可执行文件预检。
 
-本 PR #4 的 CLI 只接受非 `noop` lane 携带 `--dry-run`；省略该参数会在加载配置或构造 Runner
-RunResult 前以 CLI usage error（exit 2）拒绝。有效的 `noop` 在未指定 `--dry-run` 时返回零检查
-`PASS`。两种路径都不会启动子进程。这不是 sandbox，也不表示受信任配置本身可以安全执行。配置示例见
+Runner 配置等同于命令执行授权，必须与调用权限级别相匹配地受信任。Runner 不是 sandbox，不能
+把仓库代码变成安全代码。有效的 `noop` execute 调用返回零检查 `PASS`。配置示例见
 [`examples/reglane-run.yml`](examples/reglane-run.yml)。
 
 ## 环境与安装
@@ -133,11 +140,11 @@ changed-file 数据。
 Canonical JSON 由一个 UTF-8 对象和末尾一个 LF 构成，不包含时间、主机元数据、绝对路径、
 环境变量、原始 Git 诊断或原始解析异常。
 
-Runner JSON 是独立的 `kind: "run"` contract。dry-run payload 仅包含 lane、安全的检查元数据、
-状态、输出元数据和稳定错误码；绝不包含 argv、配置位置、环境变量、绝对路径或子进程输出。
+Runner JSON 是独立的 `kind: "run"` contract。payload 仅包含 lane、安全的检查元数据、状态、
+有界输出元数据和稳定错误码；绝不包含 argv、配置位置、环境变量、绝对路径或子进程输出。
 
-对于固定的已验证配置、lane 及观测到的静态预检状态，Runner JSON 的序列化是 canonical 的；它不承诺
-不同主机上的语义预检结果相同，因为 PATH、cwd 解析、文件系统状态和可执行文件可用性都是主机可观察输入。
+Runner JSON 的序列化与字段顺序是 canonical 的；真实执行状态和输出元数据依赖进程与主机，不承诺
+不同执行之间 byte-identical。
 
 ## 安全与隐私
 
@@ -145,9 +152,9 @@ RegLane 只读取选定的本地配置，并在 Git 模式下检查本地 Git �
 `shell=False`，路径输出采用 NUL 分隔，并禁用 external diff 与 text conversion helper。选择
 配置以安全的纯 YAML 数据解析，不能请求命令执行。
 
-Runner dry-run 只加载独立选定的 `reglane-run.yml`。它拒绝重复键、未知字段、alias、tag、不安全的
-配置路径、cwd escape、位于仓库内的 PATH entry，以及最终落入仓库内的可执行文件目标。它为预检构造
-最小私有环境，但本批次不会启动命令。
+Runner 只加载独立选定的 `reglane-run.yml`。它拒绝重复键、未知字段、alias、tag、不安全的配置路径、
+cwd escape、位于仓库内的 PATH entry，以及最终落入仓库内的可执行文件目标。它不任意继承父环境、
+不调用 shell、不解码子进程输出，也不声称 Windows 上具备完整 process-tree supervision。
 
 RegLane 不发起网络请求、不访问 remote、不收集遥测，也不持久化仓库数据。安全问题报告方式
 见 [`SECURITY.md`](SECURITY.md)。
@@ -175,10 +182,10 @@ python -m build
 
 提交变更前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
-## 本批次未实现
+## 明确不在范围内
 
-本 PR #4 基础不会启动、观察、超时终止或捕获子进程输出；不加入 shell 执行、网络访问、插件、远程
-配置、并行执行或 CI workflow 变更。
+Runner v0.2 不加入 shell command string、网络访问、插件、远程配置、环境 overlay、secrets manager、
+重试、并行/DAG 执行、容器编排、sandbox、raw-output artifact 或 CI workflow adoption。
 
 ## 许可证
 

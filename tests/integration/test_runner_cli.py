@@ -155,12 +155,22 @@ def test_missing_explicit_trusted_config_never_falls_back_to_repository_copy(
     assert payload["errors"] == ["runner_config_unreadable"]
 
 
-def test_non_dry_non_noop_cli_is_usage_error_without_runner_json(tmp_path: Path) -> None:
-    completed = run_cli(tmp_path, "run", "--lane", "docs", "--json")
-    assert completed.returncode == 2
-    assert completed.stdout == ""
-    assert "usage:" in completed.stderr
-    assert "--dry-run is required for non-noop lanes" in completed.stderr
+def test_non_dry_non_noop_cli_returns_real_execution_result(tmp_path: Path) -> None:
+    repository, toolchain, _executable = _repository_with_runner_config(tmp_path)
+    completed = run_cli(
+        repository,
+        "run",
+        "--lane",
+        "docs",
+        "--json",
+        environment=_environment(toolchain),
+    )
+    payload = json_object(completed)
+    assert completed.returncode == 1
+    assert completed.stderr == ""
+    assert payload["mode"] == "execute"
+    assert payload["checks"][0]["status"] == "ERROR"
+    assert payload["checks"][0]["error_code"] == "process_spawn_failed"
 
 
 def test_noop_execute_succeeds_without_path(tmp_path: Path) -> None:

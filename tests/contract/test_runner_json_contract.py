@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from reglane.errors import RUNNER_ERROR_CODES
 from reglane.models import Lane
 from reglane.output import render_run_json
 from reglane.runner_models import (
@@ -100,6 +101,30 @@ def test_runner_preflight_failure_payload_is_pinned_byte_for_byte() -> None:
     assert render_run_json(result).encode("utf-8") == _fixture("runner_preflight_failure.json")
 
 
+def test_runner_execute_failure_payload_is_pinned_byte_for_byte() -> None:
+    result = RunResult(
+        result=RunStatus.FAIL,
+        exit_code=1,
+        mode=RunMode.EXECUTE,
+        lane=Lane.DOCS,
+        checks=(
+            CheckResult(
+                id="config",
+                cwd=".",
+                timeout_seconds=120,
+                status=CheckStatus.FAIL,
+                exit_code=1,
+                timed_out=False,
+                stdout=OutputSummary(bytes_captured=32, truncated=False),
+                stderr=OutputSummary(bytes_captured=64, truncated=False),
+                error_code="check_exit_nonzero",
+            ),
+        ),
+        errors=("check_exit_nonzero",),
+    )
+    assert render_run_json(result).encode("utf-8") == _fixture("runner_execute_failure.json")
+
+
 def test_runner_json_field_sets_and_order_are_exact() -> None:
     payload = json.loads(_fixture("runner_dry_run_focused.json"))
     assert list(payload) == [
@@ -147,3 +172,28 @@ def test_runner_enum_value_sets_are_locked() -> None:
         "PLANNED",
         "NOT_RUN",
     ]
+
+
+def test_runner_error_code_set_is_closed_and_exact() -> None:
+    assert {
+        "repo_invalid",
+        "runner_config_unreadable",
+        "runner_config_path_invalid",
+        "runner_config_too_large",
+        "runner_config_invalid_yaml",
+        "runner_config_invalid_schema",
+        "environment_invalid",
+        "check_cwd_invalid",
+        "executable_not_found",
+        "executable_untrusted",
+        "process_spawn_failed",
+        "process_terminated",
+        "check_exit_nonzero",
+        "check_timeout",
+        "timeout_termination_failed",
+        "output_capture_failed",
+        "not_run_preflight",
+        "not_run_timeout_termination",
+        "not_run_internal",
+        "internal_error",
+    } == RUNNER_ERROR_CODES

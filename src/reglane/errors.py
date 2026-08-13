@@ -28,9 +28,42 @@ class ErrorCode(StrEnum):
     CHECK_CWD_INVALID = "check_cwd_invalid"
     EXECUTABLE_NOT_FOUND = "executable_not_found"
     EXECUTABLE_UNTRUSTED = "executable_untrusted"
+    PROCESS_SPAWN_FAILED = "process_spawn_failed"
+    PROCESS_TERMINATED = "process_terminated"
+    CHECK_EXIT_NONZERO = "check_exit_nonzero"
+    CHECK_TIMEOUT = "check_timeout"
+    TIMEOUT_TERMINATION_FAILED = "timeout_termination_failed"
+    OUTPUT_CAPTURE_FAILED = "output_capture_failed"
     NOT_RUN_PREFLIGHT = "not_run_preflight"
+    NOT_RUN_TIMEOUT_TERMINATION = "not_run_timeout_termination"
     NOT_RUN_INTERNAL = "not_run_internal"
     INTERNAL_ERROR = "internal_error"
+
+
+RUNNER_ERROR_CODES = frozenset(
+    {
+        ErrorCode.REPO_INVALID.value,
+        ErrorCode.RUNNER_CONFIG_UNREADABLE.value,
+        ErrorCode.RUNNER_CONFIG_PATH_INVALID.value,
+        ErrorCode.RUNNER_CONFIG_TOO_LARGE.value,
+        ErrorCode.RUNNER_CONFIG_INVALID_YAML.value,
+        ErrorCode.RUNNER_CONFIG_INVALID_SCHEMA.value,
+        ErrorCode.ENVIRONMENT_INVALID.value,
+        ErrorCode.CHECK_CWD_INVALID.value,
+        ErrorCode.EXECUTABLE_NOT_FOUND.value,
+        ErrorCode.EXECUTABLE_UNTRUSTED.value,
+        ErrorCode.PROCESS_SPAWN_FAILED.value,
+        ErrorCode.PROCESS_TERMINATED.value,
+        ErrorCode.CHECK_EXIT_NONZERO.value,
+        ErrorCode.CHECK_TIMEOUT.value,
+        ErrorCode.TIMEOUT_TERMINATION_FAILED.value,
+        ErrorCode.OUTPUT_CAPTURE_FAILED.value,
+        ErrorCode.NOT_RUN_PREFLIGHT.value,
+        ErrorCode.NOT_RUN_TIMEOUT_TERMINATION.value,
+        ErrorCode.NOT_RUN_INTERNAL.value,
+        ErrorCode.INTERNAL_ERROR.value,
+    }
+)
 
 
 def stable_error_codes(*codes: ErrorCode | str) -> tuple[str, ...]:
