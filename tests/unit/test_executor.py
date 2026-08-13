@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -671,6 +672,13 @@ def test_cwd_change_after_static_preflight_fails_before_spawn(
         {"cwd": _definition(executable, "exit", "0", cwd="work", script="../runner_child.py")},
     )
     original = executor.execute_plan
+    original_spawn = executor._spawn_process
+    starts = 0
+
+    def recording_spawn(*args: object, **kwargs: object) -> object:
+        nonlocal starts
+        starts += 1
+        return original_spawn(*args, **kwargs)  # type: ignore[arg-type]
 
     def mutate_then_execute(**kwargs: object) -> object:
         work.rmdir()
@@ -684,11 +692,59 @@ def test_cwd_change_after_static_preflight_fails_before_spawn(
         return original(**kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(executor, "execute_plan", mutate_then_execute)
+    monkeypatch.setattr(executor, "_spawn_process", recording_spawn)
 
     result = _run(repository, toolchain)
 
     assert result.checks[0].status is CheckStatus.ERROR
     assert result.checks[0].error_code == ErrorCode.CHECK_CWD_INVALID.value
+    assert starts == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX cwd descriptors are not used on Windows")
+@pytest.mark.parametrize("outcome", ["pass", "replace"])
+def test_posix_cwd_descriptor_is_non_inheritable_and_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+) -> None:
+    repository, toolchain, executable = _repository(tmp_path)
+    work = repository / "work"
+    work.mkdir()
+    write_execution_runner_config(
+        repository / "reglane-run.yml",
+        {"cwd": _definition(executable, "exit", "0", cwd="work", script="../runner_child.py")},
+    )
+    opened: list[int] = []
+    original_open = planner._open_cwd_descriptor
+
+    def recording_open(path: Path) -> tuple[tuple[int, int], int | None]:
+        identity, descriptor = original_open(path)
+        assert descriptor is not None
+        assert not os.get_inheritable(descriptor)
+        opened.append(descriptor)
+        return identity, descriptor
+
+    monkeypatch.setattr(planner, "_open_cwd_descriptor", recording_open)
+    if outcome == "replace":
+        original_execute = executor.execute_plan
+
+        def replace_then_execute(**kwargs: object) -> object:
+            work.rmdir()
+            work.mkdir()
+            return original_execute(**kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(executor, "execute_plan", replace_then_execute)
+
+    result = _run(repository, toolchain)
+
+    expected = CheckStatus.PASS if outcome == "pass" else CheckStatus.ERROR
+    assert result.checks[0].status is expected
+    assert opened
+    for descriptor in opened:
+        with pytest.raises(OSError) as raised:
+            os.fstat(descriptor)
+        assert raised.value.errno == errno.EBADF
 
 
 @pytest.mark.parametrize(

@@ -120,6 +120,7 @@ class PreparedCheck:
     cwd: Path
     cwd_identity: tuple[int, int]
     executable_identity: tuple[int, int, int, int]
+    cwd_descriptor: int | None
 
 
 @dataclass(frozen=True, slots=True)

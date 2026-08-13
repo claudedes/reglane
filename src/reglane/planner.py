@@ -6,6 +6,7 @@ import os
 import stat
 import tempfile
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 
@@ -309,6 +310,48 @@ def _cwd_identity(path: Path) -> tuple[int, int]:
     return (file_stat.st_dev, file_stat.st_ino)
 
 
+def _open_cwd_descriptor(path: Path) -> tuple[tuple[int, int], int | None]:
+    """Pin one POSIX cwd object and return its non-inheritable descriptor."""
+
+    if os.name == "nt":
+        return _cwd_identity(path), None
+
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(path, flags)
+        os.set_inheritable(descriptor, False)
+        held_stat = os.fstat(descriptor)
+        held_identity = (held_stat.st_dev, held_stat.st_ino)
+        if not stat.S_ISDIR(held_stat.st_mode) or _cwd_identity(path) != held_identity:
+            raise OperationalError(ErrorCode.CHECK_CWD_INVALID)
+        return held_identity, descriptor
+    except OperationalError:
+        if descriptor is not None:
+            os.close(descriptor)
+        raise
+    except (OSError, RuntimeError, ValueError) as exc:
+        if descriptor is not None:
+            with suppress(OSError):
+                os.close(descriptor)
+        raise OperationalError(ErrorCode.CHECK_CWD_INVALID) from exc
+
+
+def cleanup_prepared_checks(prepared_checks: tuple[PreparedCheck, ...]) -> bool:
+    """Close runtime-only cwd descriptors retained by static preflight."""
+
+    succeeded = True
+    for prepared in prepared_checks:
+        if prepared.cwd_descriptor is None:
+            continue
+        try:
+            os.close(prepared.cwd_descriptor)
+        except OSError:
+            succeeded = False
+    return succeeded
+
+
 def _executable_identity(path: Path) -> tuple[int, int, int, int]:
     try:
         file_stat = path.stat()
@@ -331,8 +374,24 @@ def revalidate_prepared_check(
     """Revalidate exact cwd and executable objects immediately before spawn."""
 
     current_cwd = resolve_check_cwd(repository_root, prepared.check.cwd)
-    if current_cwd != prepared.cwd or _cwd_identity(current_cwd) != prepared.cwd_identity:
+    current_identity = _cwd_identity(current_cwd)
+    if current_cwd != prepared.cwd:
         raise OperationalError(ErrorCode.CHECK_CWD_INVALID)
+    if prepared.cwd_descriptor is None:
+        if current_identity != prepared.cwd_identity:
+            raise OperationalError(ErrorCode.CHECK_CWD_INVALID)
+    else:
+        try:
+            held_stat = os.fstat(prepared.cwd_descriptor)
+        except OSError as exc:
+            raise OperationalError(ErrorCode.CHECK_CWD_INVALID) from exc
+        held_identity = (held_stat.st_dev, held_stat.st_ino)
+        if (
+            not stat.S_ISDIR(held_stat.st_mode)
+            or held_identity != prepared.cwd_identity
+            or current_identity != held_identity
+        ):
+            raise OperationalError(ErrorCode.CHECK_CWD_INVALID)
 
     executable = prepared.executable
     try:
@@ -370,29 +429,45 @@ def _static_preflight(
 
     prepared: list[PreparedCheck] = []
     failures: list[tuple[str, str]] = []
-    for check in plan.checks:
-        try:
-            cwd = resolve_check_cwd(repository_root, check.cwd)
-            executable = resolve_executable(
-                check.argv[0],
-                environment.path_entries,
-                repository_root,
-            )
-        except OperationalError as exc:
-            failures.append((check.id, exc.codes[0]))
-            continue
-        try:
-            prepared.append(
-                PreparedCheck(
-                    check=check,
-                    executable=executable,
-                    cwd=cwd,
-                    cwd_identity=_cwd_identity(cwd),
-                    executable_identity=_executable_identity(executable),
+    descriptor: int | None = None
+    try:
+        for check in plan.checks:
+            try:
+                cwd = resolve_check_cwd(repository_root, check.cwd)
+                executable = resolve_executable(
+                    check.argv[0],
+                    environment.path_entries,
+                    repository_root,
                 )
-            )
-        except OperationalError as exc:
-            failures.append((check.id, exc.codes[0]))
+            except OperationalError as exc:
+                failures.append((check.id, exc.codes[0]))
+                continue
+
+            descriptor = None
+            try:
+                executable_identity = _executable_identity(executable)
+                cwd_identity, descriptor = _open_cwd_descriptor(cwd)
+                prepared.append(
+                    PreparedCheck(
+                        check=check,
+                        executable=executable,
+                        cwd=cwd,
+                        cwd_identity=cwd_identity,
+                        executable_identity=executable_identity,
+                        cwd_descriptor=descriptor,
+                    )
+                )
+                descriptor = None
+            except OperationalError as exc:
+                if descriptor is not None:
+                    os.close(descriptor)
+                failures.append((check.id, exc.codes[0]))
+    except Exception:
+        if descriptor is not None:
+            with suppress(OSError):
+                os.close(descriptor)
+        cleanup_prepared_checks(tuple(prepared))
+        raise
     return tuple(prepared), tuple(failures)
 
 
@@ -585,6 +660,7 @@ def plan_runner_invocation(
         return _internal_preflight_failure(plan, mode)
 
     result: RunResult | None = None
+    prepared: tuple[PreparedCheck, ...] = ()
     try:
         try:
             prepared, failures = _static_preflight(plan, repository_root, environment)
@@ -605,10 +681,10 @@ def plan_runner_invocation(
                     environment=environment,
                 )
     finally:
-        if result is not None and not cleanup_private_environment(environment):
+        prepared_cleanup_ok = cleanup_prepared_checks(prepared)
+        environment_cleanup_ok = cleanup_private_environment(environment)
+        if result is not None and not (prepared_cleanup_ok and environment_cleanup_ok):
             result = internal_run_failure(result)
-        elif result is None:
-            cleanup_private_environment(environment)
     if result is None:
         raise RuntimeError
     return result
