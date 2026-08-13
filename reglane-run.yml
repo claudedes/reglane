@@ -2,8 +2,6 @@ version: 1
 checks:
   config:
     argv:
-      - python
-      - -m
       - reglane
       - validate-config
       - --config

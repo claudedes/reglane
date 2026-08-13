@@ -10,6 +10,7 @@ EXPECTED_MODULES = {
     "cli.py",
     "config.py",
     "errors.py",
+    "executor.py",
     "git.py",
     "matcher.py",
     "models.py",
@@ -92,7 +93,7 @@ def test_runtime_imports_have_no_network_clients() -> None:
     assert imported_roots.isdisjoint(forbidden_roots)
 
 
-def test_subprocess_is_confined_to_git_module() -> None:
+def test_subprocess_is_confined_to_explicit_git_and_runner_execution_modules() -> None:
     modules_importing_subprocess: set[str] = set()
     for path in (PROJECT_ROOT / "src" / "reglane").glob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -101,4 +102,4 @@ def test_subprocess_is_confined_to_git_module() -> None:
             for node in ast.walk(tree)
         ):
             modules_importing_subprocess.add(path.name)
-    assert modules_importing_subprocess == {"git.py"}
+    assert modules_importing_subprocess == {"executor.py", "git.py"}

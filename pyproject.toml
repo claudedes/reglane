@@ -29,6 +29,7 @@ dependencies = [
 dev = [
   "build>=1.2,<2",
   "pytest>=8.3,<9",
+  "pytest-timeout>=2.3,<3",
   "ruff>=0.12,<1",
 ]
 
@@ -42,6 +43,7 @@ where = ["src"]
 addopts = "-ra"
 pythonpath = ["src"]
 testpaths = ["tests"]
+timeout = 30
 
 [tool.ruff]
 line-length = 100

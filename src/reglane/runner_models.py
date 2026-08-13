@@ -1,4 +1,4 @@
-"""Immutable models for the non-executing RegLane Runner foundation."""
+"""Immutable models for RegLane Runner planning and execution."""
 
 from __future__ import annotations
 
@@ -106,7 +106,7 @@ class PreparedEnvironment:
     private_root: Path
 
     def as_dict(self) -> dict[str, str]:
-        """Return a fresh child-environment mapping for a future executor."""
+        """Return a fresh mapping with the fixed values prepared for every child."""
 
         return dict(self.values)
 
@@ -118,11 +118,13 @@ class PreparedCheck:
     check: PlannedCheck
     executable: Path
     cwd: Path
+    cwd_identity: tuple[int, int]
+    executable_identity: tuple[int, int, int, int]
 
 
 @dataclass(frozen=True, slots=True)
 class OutputSummary:
-    """Bounded child-stream metadata, always empty in PR #4."""
+    """Bounded child-stream metadata without any retained output body."""
 
     bytes_captured: int
     truncated: bool

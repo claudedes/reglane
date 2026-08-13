@@ -3,11 +3,10 @@
 RegLane is a small, deterministic, offline-first CLI that classifies a declared repository
 change set and selects the strictest required regression lane. The frozen v0.1 surface selects a
 lane; it does not define or run the checks represented by that lane. The separate Runner
-foundation currently supports only static, no-child-process dry-runs of an explicit check plan.
+executes an explicit, trusted check plan or preflights it without starting child processes.
 
 The normative behavior is defined by [`docs/spec-v0.1.md`](docs/spec-v0.1.md) for selection and
-[`docs/spec-v0.2-runner.md`](docs/spec-v0.2-runner.md) for the target Runner contract; this batch
-implements only its configuration, planning, and dry-run subset.
+[`docs/spec-v0.2-runner.md`](docs/spec-v0.2-runner.md) for Runner v0.2.
 
 ## Implemented in v0.1
 
@@ -24,27 +23,38 @@ implements only its configuration, planning, and dry-run subset.
 The v0.1 selector remains separate from Runner configuration and command planning. It never loads
 `reglane-run.yml`, maps checks, or executes a check.
 
-## Implemented Runner dry-run foundation
+## Implemented Runner v0.2
 
-Runner policy lives in a separate strict `reglane-run.yml`, never in `reglane.yml`. The currently
-implemented Runner path accepts an explicit lane, validates the complete configuration, builds its
-explicit ordered mapping, validates the repository/cwd/PATH/executable filesystem boundaries, and
-canonically renders the observed static preflight result.
+Runner policy lives in a separate strict `reglane-run.yml`, never in `reglane.yml`. Runner accepts
+an explicit lane, validates the complete configuration, builds its explicit ordered mapping, and
+preflights every repository/cwd/PATH/executable boundary before any check starts.
 
 ```console
+reglane run --lane focused --repo . --config reglane-run.yml
+reglane run --lane focused --repo . --config reglane-run.yml --json
 reglane run --lane focused --repo . --config reglane-run.yml --dry-run
 reglane run --lane focused --repo . --config reglane-run.yml --dry-run --json
 ```
+
+Execute mode runs required checks sequentially in declared order and continues after ordinary
+non-zero exits or completed timeouts. Every check uses its literal argv with `shell=False`, the
+exact preflight-resolved native executable, a freshly revalidated cwd, DEVNULL stdin, closed
+unrelated descriptors or handles, and a constructed minimal child environment.
+
+Stdout and stderr are drained concurrently as opaque bytes. Each stream retains at most 65,536
+bytes in memory, reports metadata only, continues draining after truncation, and has a one-second
+post-reap EOF bound.
+Every check has a finite timeout (900 seconds by default, configurable from 1 through 3,600
+seconds). Child output bodies are never printed or serialized.
 
 `--dry-run` starts no child process: it does not invoke Git, a shell, test tool, executable probe,
 or helper command. It reports `DRY_RUN` only after all static preflight checks succeed. `noop`
 always has zero checks and does not require PATH or executable preflight.
 
-This PR #4 CLI accepts a non-`noop` lane only with `--dry-run`. Omitting it is a CLI usage error
-(exit 2) before configuration loading or Runner RunResult construction. A valid `noop` invocation
-without `--dry-run` returns a zero-check `PASS`. Neither path starts a child process. This is not a
-sandbox or a claim that a trusted configuration is safe to execute. See
-[`examples/reglane-run.yml`](examples/reglane-run.yml) for a config example.
+Runner configuration is command-execution authority and must be trusted for the invocation's
+privilege level. Runner is not a sandbox and cannot make repository code safe. A valid `noop`
+execute invocation returns a zero-check `PASS`. See [`examples/reglane-run.yml`](examples/reglane-run.yml)
+for a config example.
 
 ## Requirements and installation
 
@@ -140,13 +150,12 @@ closed to `full`; partial changed-file data is not returned.
 Canonical JSON is one UTF-8 object followed by one LF. It contains no timestamps, host metadata,
 absolute paths, environment values, raw Git diagnostics, or raw parser exceptions.
 
-Runner JSON is a separate `kind: "run"` contract. Dry-run payloads contain only lane, safe check
-metadata, statuses, output metadata, and stable error codes; they never contain argv values,
+Runner JSON is a separate `kind: "run"` contract. Payloads contain only lane, safe check metadata,
+statuses, bounded output metadata, and stable error codes; they never contain argv values,
 configuration locations, environment values, absolute paths, or child output.
 
-For a fixed validated configuration, lane, and observed static-preflight state, Runner JSON
-serialization is canonical. It does not promise the same semantic preflight result across hosts:
-PATH, cwd resolution, filesystem state, and executable availability are host-observable inputs.
+Runner JSON serialization and field order are canonical. Real execution status and output metadata
+depend on the process and host and are not promised to be byte-identical across executions.
 
 ## Security and privacy
 
@@ -155,10 +164,10 @@ invokes Git with an argument vector and `shell=False`, consumes NUL-delimited pa
 disables external diff and text-conversion helpers. Selection configuration is parsed as safe plain
 YAML data and cannot request command execution.
 
-Runner dry-run loads only its separately selected `reglane-run.yml`. It rejects duplicate keys,
-unknown fields, aliases, tags, unsafe configuration paths, cwd escapes, repository-contained PATH
-entries, and repository-contained executable targets. It constructs a minimal private environment
-for preflight but does not start a command in this batch.
+Runner loads only its separately selected `reglane-run.yml`. It rejects duplicate keys, unknown
+fields, aliases, tags, unsafe configuration paths, cwd escapes, repository-contained PATH entries,
+and repository-contained executable targets. It does not inherit arbitrary parent environment
+values, invoke a shell, decode child output, or claim full process-tree supervision on Windows.
 
 RegLane does not make network calls, contact remotes, collect telemetry, or persist repository
 data. See [`SECURITY.md`](SECURITY.md) for reporting guidance.
@@ -187,11 +196,11 @@ python -m build
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) before proposing changes.
 
-## Not implemented in this batch
+## Deliberately out of scope
 
-This PR #4 foundation does not start, observe, time out, terminate, or capture output from child
-processes. It adds no shell execution, network access, plugins, remote configuration, parallelism,
-or CI workflow changes.
+Runner v0.2 adds no shell command strings, network access, plugins, remote configuration,
+environment overlays, secrets manager, retries, parallel/DAG execution, container orchestration,
+sandboxing, raw-output artifacts, or CI workflow adoption.
 
 ## License
 

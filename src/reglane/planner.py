@@ -1,4 +1,4 @@
-"""Filesystem-only execution planning and dry-run preflight for RegLane."""
+"""Execution planning, filesystem preflight, and Runner orchestration."""
 
 from __future__ import annotations
 
@@ -301,6 +301,66 @@ def resolve_executable(
     raise OperationalError(ErrorCode.EXECUTABLE_NOT_FOUND)
 
 
+def _cwd_identity(path: Path) -> tuple[int, int]:
+    try:
+        file_stat = path.stat()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise OperationalError(ErrorCode.CHECK_CWD_INVALID) from exc
+    return (file_stat.st_dev, file_stat.st_ino)
+
+
+def _executable_identity(path: Path) -> tuple[int, int, int, int]:
+    try:
+        file_stat = path.stat()
+    except FileNotFoundError as exc:
+        raise OperationalError(ErrorCode.EXECUTABLE_NOT_FOUND) from exc
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise OperationalError(ErrorCode.EXECUTABLE_UNTRUSTED) from exc
+    return (
+        file_stat.st_dev,
+        file_stat.st_ino,
+        file_stat.st_size,
+        file_stat.st_mtime_ns,
+    )
+
+
+def revalidate_prepared_check(
+    prepared: PreparedCheck,
+    repository_root: Path,
+) -> PreparedCheck:
+    """Revalidate exact cwd and executable objects immediately before spawn."""
+
+    current_cwd = resolve_check_cwd(repository_root, prepared.check.cwd)
+    if current_cwd != prepared.cwd or _cwd_identity(current_cwd) != prepared.cwd_identity:
+        raise OperationalError(ErrorCode.CHECK_CWD_INVALID)
+
+    executable = prepared.executable
+    try:
+        link_stat = executable.lstat()
+    except FileNotFoundError as exc:
+        raise OperationalError(ErrorCode.EXECUTABLE_NOT_FOUND) from exc
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise OperationalError(ErrorCode.EXECUTABLE_UNTRUSTED) from exc
+    if _is_link_or_reparse(link_stat):
+        raise OperationalError(ErrorCode.EXECUTABLE_UNTRUSTED)
+    try:
+        resolved = executable.resolve(strict=True)
+        file_stat = resolved.stat()
+    except FileNotFoundError as exc:
+        raise OperationalError(ErrorCode.EXECUTABLE_NOT_FOUND) from exc
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise OperationalError(ErrorCode.EXECUTABLE_UNTRUSTED) from exc
+    if (
+        resolved != executable
+        or not stat.S_ISREG(file_stat.st_mode)
+        or not os.access(resolved, os.X_OK)
+        or _contained_by(resolved, repository_root)
+        or _executable_identity(resolved) != prepared.executable_identity
+    ):
+        raise OperationalError(ErrorCode.EXECUTABLE_UNTRUSTED)
+    return prepared
+
+
 def _static_preflight(
     plan: ExecutionPlan,
     repository_root: Path,
@@ -321,7 +381,18 @@ def _static_preflight(
         except OperationalError as exc:
             failures.append((check.id, exc.codes[0]))
             continue
-        prepared.append(PreparedCheck(check=check, executable=executable, cwd=cwd))
+        try:
+            prepared.append(
+                PreparedCheck(
+                    check=check,
+                    executable=executable,
+                    cwd=cwd,
+                    cwd_identity=_cwd_identity(cwd),
+                    executable_identity=_executable_identity(executable),
+                )
+            )
+        except OperationalError as exc:
+            failures.append((check.id, exc.codes[0]))
     return tuple(prepared), tuple(failures)
 
 
@@ -488,10 +559,8 @@ def plan_runner_invocation(
     dry_run: bool,
     parent_environment: Mapping[str, str] | None = None,
 ) -> RunResult:
-    """Load and preflight one permitted non-executing Runner invocation."""
+    """Load, preflight, and optionally execute one Runner invocation."""
 
-    if not dry_run and lane is not Lane.NOOP:
-        raise ValueError
     mode = RunMode.DRY_RUN if dry_run else RunMode.EXECUTE
     try:
         repository_root = resolve_repository_root(repository)
@@ -518,11 +587,23 @@ def plan_runner_invocation(
     result: RunResult | None = None
     try:
         try:
-            _prepared, failures = _static_preflight(plan, repository_root, environment)
+            prepared, failures = _static_preflight(plan, repository_root, environment)
         except Exception:
             result = _internal_preflight_failure(plan, mode)
         else:
-            result = _preflight_failure(plan, mode, failures) if failures else _dry_run_result(plan)
+            if failures:
+                result = _preflight_failure(plan, mode, failures)
+            elif dry_run:
+                result = _dry_run_result(plan)
+            else:
+                from reglane.executor import execute_plan
+
+                result = execute_plan(
+                    plan=plan,
+                    prepared_checks=prepared,
+                    repository_root=repository_root,
+                    environment=environment,
+                )
     finally:
         if result is not None and not cleanup_private_environment(environment):
             result = internal_run_failure(result)

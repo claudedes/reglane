@@ -125,6 +125,34 @@ def test_noop_skips_environment_and_executable_preflight(tmp_path: Path) -> None
     assert result.errors == ()
 
 
+def test_noop_execute_starts_zero_processes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository, _toolchain, _executable = _repository_with_config(tmp_path)
+    starts = 0
+
+    def prohibited(*_arguments: object, **_kwargs: object) -> object:
+        nonlocal starts
+        starts += 1
+        raise AssertionError("noop must not spawn")
+
+    monkeypatch.setattr("reglane.executor.subprocess.Popen", prohibited)
+    result = plan_runner_invocation(
+        repository=repository,
+        config_value="reglane-run.yml",
+        lane=Lane.NOOP,
+        dry_run=False,
+        parent_environment={},
+    )
+
+    assert result.result is RunStatus.PASS
+    assert result.exit_code == 0
+    assert result.checks == ()
+    assert result.errors == ()
+    assert starts == 0
+
+
 def test_constructed_environment_excludes_parent_values_and_is_outside_repository(
     tmp_path: Path,
 ) -> None:
@@ -304,6 +332,9 @@ def test_windows_executable_suffix_policy_is_platform_independent() -> None:
     with pytest.raises(OperationalError) as raised:
         windows_executable_candidates("trusted-tool.CmD")
     assert raised.value.codes == (ErrorCode.EXECUTABLE_UNTRUSTED.value,)
+    with pytest.raises(OperationalError) as raised:
+        windows_executable_candidates("trusted-tool.BaT")
+    assert raised.value.codes == (ErrorCode.EXECUTABLE_UNTRUSTED.value,)
 
 
 def test_cwd_resolution_rejects_traversal_and_accepts_nested_directory(tmp_path: Path) -> None:
@@ -339,16 +370,20 @@ def test_dry_run_result_is_canonical_for_fixed_preflight_state_and_private(tmp_p
     assert "&&" not in first_json
 
 
-def test_internal_planner_rejects_non_dry_non_noop_without_run_result(tmp_path: Path) -> None:
+def test_planner_execute_mode_reaches_process_spawn_and_returns_stable_failure(
+    tmp_path: Path,
+) -> None:
     repository, toolchain, _executable = _repository_with_config(tmp_path)
-    with pytest.raises(ValueError):
-        plan_runner_invocation(
-            repository=repository,
-            config_value="reglane-run.yml",
-            lane=Lane.DOCS,
-            dry_run=False,
-            parent_environment=_environment(toolchain),
-        )
+    result = plan_runner_invocation(
+        repository=repository,
+        config_value="reglane-run.yml",
+        lane=Lane.DOCS,
+        dry_run=False,
+        parent_environment=_environment(toolchain),
+    )
+    assert result.result is RunStatus.FAIL
+    assert result.checks[0].status is CheckStatus.ERROR
+    assert result.checks[0].error_code == ErrorCode.PROCESS_SPAWN_FAILED.value
 
 
 def test_unexpected_static_preflight_failure_preserves_not_run_plan(
